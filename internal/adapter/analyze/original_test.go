@@ -443,3 +443,74 @@ func TestAnalyzeLangOverride(t *testing.T) {
 		t.Fatalf("-lang python must analyze the Python files: %+v %v", a, err)
 	}
 }
+
+func TestAnalyzePythonClockReads(t *testing.T) {
+	needPython(t)
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"clock.py": `import time
+
+
+def a():
+    return time.strftime("%Y")
+
+
+def b():
+    return time.strftime("%Y", (2020, 1, 1, 0, 0, 0, 0, 0))
+
+
+def c():
+    return time.localtime()
+
+
+def d():
+    return time.localtime(1000)
+
+
+def e():
+    return time.monotonic()
+`,
+	})
+	a, err := Source{}.Analyze(root)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	p := pkgByPath(t, a, "clock")
+	for _, pos := range []string{"clock.py:5", "clock.py:13", "clock.py:21"} {
+		if !hasRisk(p, domain.RiskNondeterminism, pos) {
+			t.Errorf("missing nondeterminism at %s in %+v", pos, p.RiskSites)
+		}
+	}
+	for _, pos := range []string{"clock.py:9", "clock.py:17"} {
+		if hasRisk(p, domain.RiskNondeterminism, pos) {
+			t.Errorf("%s passes the time explicitly, so nothing is read from the clock: %+v", pos, p.RiskSites)
+		}
+	}
+}
+
+func TestAnalyzeJSFlagsRandomIntAndHrtime(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"package.json": `{"name": "x"}`,
+		"a.js": "export function f() {\n" +
+			"  const a = crypto.randomInt(10);\n" +
+			"  const b = process.hrtime();\n" +
+			"  const c = process.hrtime.bigint();\n" +
+			"  return a + b[0] + Number(c);\n" +
+			"}\n",
+	})
+	a, err := Source{}.Analyze(root)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	p := pkgByPath(t, a, "a")
+	count := 0
+	for _, s := range p.RiskSites {
+		if s.Kind == domain.RiskNondeterminism {
+			count++
+		}
+	}
+	if count != 3 {
+		t.Fatalf("crypto.randomInt, process.hrtime and process.hrtime.bigint are 3 nondeterminism sites, got %+v", p.RiskSites)
+	}
+}

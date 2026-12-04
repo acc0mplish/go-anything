@@ -168,9 +168,15 @@ func parseNormalizers(specs []string) ([]normalizer, error) {
 		if name == "" || strings.ContainsAny(name, "<>= \t\n") {
 			return nil, fmt.Errorf("normalizer name %q must be non-empty and free of <, >, = and whitespace", name)
 		}
+		if IsBuiltinNormalizer(name) {
+			return nil, fmt.Errorf("normalizer %q: %s is a built-in; pass %q without a pattern, or give your pattern another name", spec, name, name)
+		}
 		re, err := regexp.Compile(pattern)
 		if err != nil {
 			return nil, fmt.Errorf("normalizer %s: %w", name, err)
+		}
+		if re.MatchString("") {
+			return nil, fmt.Errorf("normalizer %s matches the empty string, so it would match at every position and mask every character: use a pattern that matches at least one character (e.g. \\d+, not \\d*)", name)
 		}
 		out = append(out, normalizer{name: name, re: re, repl: "<" + name + ">"})
 	}

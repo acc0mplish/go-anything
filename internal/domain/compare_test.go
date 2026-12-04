@@ -191,10 +191,13 @@ func TestEqualBodyDoesNotMaskEpochNumbers(t *testing.T) {
 
 func TestValidateRejectsBadNormalizers(t *testing.T) {
 	for spec, want := range map[string]string{
-		"epoch":     "unknown normalizer",
-		"=d+":       "must be non-empty",
-		"a b=[0-9]": "must be non-empty",
-		"bad=[":     "normalizer bad",
+		"epoch":        "unknown normalizer",
+		"=d+":          "must be non-empty",
+		"a b=[0-9]":    "must be non-empty",
+		"bad=[":        "normalizer bad",
+		`x=\d*`:        "matches the empty string",
+		"id=":          "matches the empty string",
+		"timestamps=x": "is a built-in",
 	} {
 		opt := CompareOptions{Normalize: []string{spec}}
 		if err := opt.Validate(); err == nil || !strings.Contains(err.Error(), want) {

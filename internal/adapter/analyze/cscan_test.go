@@ -321,3 +321,42 @@ func TestAnalyzeCLangOverride(t *testing.T) {
 		t.Fatalf("-lang java must analyze the Java files: %v %v", a.Language, err)
 	}
 }
+
+func TestCScanFlagsClockAndRandomReads(t *testing.T) {
+	src := `#include <time.h>
+#include <stdlib.h>
+
+void tick(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    time_t now = time(NULL);
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    int r = rand();
+    long x = random();
+    double d = drand48();
+}
+
+void seed(void) {
+    srand(1);
+    srandom(1);
+}
+`
+	f := scanC([]byte(src))
+	nondet := map[int]bool{}
+	for _, r := range f.risks {
+		if r.kind == domain.RiskNondeterminism {
+			nondet[r.line] = true
+		}
+	}
+	for line, what := range map[int]string{6: "clock_gettime", 7: "time", 9: "gettimeofday", 10: "rand", 11: "random", 12: "drand48"} {
+		if !nondet[line] {
+			t.Errorf("%s on line %d must be a nondeterminism risk, got %+v", what, line, f.risks)
+		}
+	}
+	for line := 16; line <= 18; line++ {
+		if nondet[line] {
+			t.Errorf("line %d: srand and srandom seed the generator, they do not read it: %+v", line, f.risks)
+		}
+	}
+}

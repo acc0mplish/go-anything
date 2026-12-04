@@ -301,3 +301,46 @@ func TestJavaScanFlagsConcreteStreamClasses(t *testing.T) {
 		t.Fatalf("FileOutputStream and PrintWriter must both be fs_write risks, got %v", f.risks)
 	}
 }
+
+func TestJavaScanFlagsClockAndRandomReads(t *testing.T) {
+	f := scanJava([]byte(`package p;
+
+import java.time.Instant;
+import java.util.Date;
+import java.util.Random;
+import java.util.UUID;
+
+class A {
+    long stamp() {
+        long a = System.currentTimeMillis();
+        double r = Math.random();
+        Random seeded = new Random(42);
+        Random fresh = new Random();
+        Date epoch = new Date(0L);
+        Date now = new Date();
+        String id = UUID.randomUUID().toString();
+        Instant instant = Instant.now();
+        Object secure = new java.security.SecureRandom();
+    }
+}
+`))
+	nondet := map[int]bool{}
+	for _, r := range f.risks {
+		if r.kind == domain.RiskNondeterminism {
+			nondet[r.line] = true
+		}
+	}
+	for line, what := range map[int]string{
+		10: "System.currentTimeMillis", 11: "Math.random", 13: "new Random()", 15: "new Date()",
+		16: "UUID.randomUUID", 17: "Instant.now", 18: "new SecureRandom",
+	} {
+		if !nondet[line] {
+			t.Errorf("%s on line %d must be a nondeterminism risk, got %+v", what, line, f.risks)
+		}
+	}
+	for line, what := range map[int]string{12: "new Random(42) is seeded", 14: "new Date(0L) is an epoch"} {
+		if nondet[line] {
+			t.Errorf("%s: line %d must not be flagged, got %+v", what, line, f.risks)
+		}
+	}
+}

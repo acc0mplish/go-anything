@@ -361,6 +361,10 @@ func recordWithCoverage(pkg, coverDir string, timeout time.Duration, inputs map[
 }
 
 // hasFlag reports whether a flag (with or without a value) appears in args.
+// dropBOM removes a leading UTF-8 byte order mark: input files written by Windows editors
+// carry one, and it is neither part of the first value nor valid JSON.
+func dropBOM(b []byte) []byte { return bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")) }
+
 func hasFlag(args []string, name string) bool {
 	for _, a := range args {
 		if a == name || strings.HasPrefix(a, name+"=") {
@@ -976,7 +980,7 @@ func cmdAppRecord(args []string, stdout io.Writer) error {
 		return fmt.Errorf("app record: read cases: %w", err)
 	}
 	var in []domain.AppCase
-	if err := json.Unmarshal(data, &in); err != nil {
+	if err := json.Unmarshal(dropBOM(data), &in); err != nil {
 		return fmt.Errorf("app record: parse cases: %w", err)
 	}
 	runner, err := appRunner(*base, *cli, app.Pacing{
@@ -1013,6 +1017,9 @@ func cmdAppRecord(args []string, stdout io.Writer) error {
 	}
 	if unstable > 0 && *strict {
 		return fmt.Errorf("app record: %d case(s) vary between runs; fix the program or drop -strict", unstable)
+	}
+	if warn, same := usecase.SameFailure(rec); same {
+		fmt.Fprintf(stdout, "  warning: %s\n", warn)
 	}
 	if err := store.SaveApp(*out, rec); err != nil {
 		return err
@@ -1452,7 +1459,7 @@ func cmdLift(args []string, stdout io.Writer) error {
 			return fmt.Errorf("lift: read units: %w", err)
 		}
 		var specs []unitSpec
-		if err := json.Unmarshal(data, &specs); err != nil {
+		if err := json.Unmarshal(dropBOM(data), &specs); err != nil {
 			return fmt.Errorf("lift: parse units: %w", err)
 		}
 		for _, sp := range specs {
@@ -2114,7 +2121,7 @@ func previousAnalysis(subjectDir string, current int) (domain.Analysis, int, boo
 			return domain.Analysis{}, 0, false
 		}
 		var prev domain.Analysis
-		if err := json.Unmarshal(b, &prev); err != nil {
+		if err := json.Unmarshal(dropBOM(b), &prev); err != nil {
 			fmt.Fprintf(os.Stderr, "analyze: %s is not a valid analysis, no comparison: %v\n", path, err)
 			return domain.Analysis{}, 0, false
 		}

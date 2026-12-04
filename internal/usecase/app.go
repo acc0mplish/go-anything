@@ -131,3 +131,68 @@ func SelectCase(rec domain.AppRecording, name string) (domain.AppRecording, erro
 	}
 	return domain.AppRecording{}, fmt.Errorf("no case named %q; recorded cases: %s%s", name, strings.Join(list, ", "), more)
 }
+
+// SameFailure reports whether every recorded case, two or more, failed the same way: the same
+// non-zero exit code and the same stderr for a CLI subject, or the same missing-or-5xx status and
+// the same body for an HTTP one. That shape almost always means the command never reached the
+// program (a missing module, a wrong flag) rather than a program whose behavior is failing, so the
+// recording reads as complete while holding nothing. detail quotes the last line of the shared
+// error output. A case mix that is not uniform, and a uniform success, report false.
+func SameFailure(rec domain.AppRecording) (detail string, ok bool) {
+	if len(rec.Cases) < 2 {
+		return "", false
+	}
+	first := rec.Cases[0]
+	failed := func(c domain.AppCase) (string, bool) {
+		switch c.Kind {
+		case "cli":
+			if c.ExitCode != 0 {
+				return fmt.Sprintf("exit code %d", c.ExitCode), true
+			}
+		case "http":
+			if c.Status == domain.NoResponse || c.Status >= 500 {
+				return fmt.Sprintf("status %d", c.Status), true
+			}
+		}
+		return "", false
+	}
+	how, isFail := failed(first)
+	if !isFail {
+		return "", false
+	}
+	sameErr := func(c domain.AppCase) bool {
+		if c.Kind != first.Kind {
+			return false
+		}
+		if _, ok := failed(c); !ok {
+			return false
+		}
+		if h, _ := failed(c); h != how {
+			return false
+		}
+		if first.Kind == "cli" {
+			return c.Stderr == first.Stderr
+		}
+		return c.ResponseBody == first.ResponseBody
+	}
+	for _, c := range rec.Cases[1:] {
+		if !sameErr(c) {
+			return "", false
+		}
+	}
+	out := first.Stderr
+	if first.Kind == "http" {
+		out = first.ResponseBody
+	}
+	last := ""
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if strings.TrimSpace(line) != "" {
+			last = line
+		}
+	}
+	if len(last) > 200 {
+		last = last[:197] + "..."
+	}
+	return fmt.Sprintf("all %d cases failed the same way (%s); the program may never have run: %s",
+		len(rec.Cases), how, last), true
+}

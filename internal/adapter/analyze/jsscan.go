@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -358,6 +359,7 @@ func jsIsFS(spec string) bool {
 // jsModuleName is the package.json name, or the folder name when there is none.
 func jsModuleName(abs string) string {
 	if b, err := os.ReadFile(filepath.Join(abs, "package.json")); err == nil {
+		b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")) // a UTF-8 BOM from a Windows editor
 		var pj struct {
 			Name string `json:"name"`
 		}
@@ -451,7 +453,7 @@ var (
 	reJSNewFunc  = regexp.MustCompile(`\bnew\s+Function\s*\(`)
 	reJSFetch    = regexp.MustCompile(`(?:^|[^.\w$])fetch\s*\(`)
 	reJSNewNet   = regexp.MustCompile(`\bnew\s+(WebSocket|XMLHttpRequest|EventSource)\s*\(`)
-	reJSNondet   = regexp.MustCompile(`\b(Date\.now|Math\.random|performance\.now|crypto\.randomUUID|crypto\.randomBytes|crypto\.getRandomValues)\s*\(`)
+	reJSNondet   = regexp.MustCompile(`\b(Date\.now|Math\.random|performance\.now|crypto\.randomUUID|crypto\.randomBytes|crypto\.randomInt|crypto\.getRandomValues|process\.hrtime(?:\s*\.\s*bigint)?)\s*\(`)
 	reJSNewDate  = regexp.MustCompile(`\bnew\s+Date\s*\(\s*\)`)
 	reJSFSMember = regexp.MustCompile(`\.\s*(` + jsFSWrites + `)\s*\(`)
 	reJSFSBare   = regexp.MustCompile(`(?:^|[^.\w$])(` + jsFSWrites + `)\s*\(`)

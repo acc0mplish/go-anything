@@ -114,7 +114,7 @@ func readJSONFile(path string, dst any) error {
 	if err != nil {
 		return fmt.Errorf("rbac: read %s: %w", path, err)
 	}
-	if err := json.Unmarshal(data, dst); err != nil {
+	if err := json.Unmarshal(dropBOM(data), dst); err != nil {
 		return fmt.Errorf("rbac: parse %s: %w", path, err)
 	}
 	return nil

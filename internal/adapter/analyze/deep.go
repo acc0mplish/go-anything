@@ -327,6 +327,11 @@ func (w *walker) funcInfo(c *checked, fn *ast.FuncDecl) domain.FuncInfo {
 					w.callers[id][self] = true
 				}
 			}
+			if callee != nil && callee.Pkg() != nil {
+				if detail, ok := nondetGoCall(callee); ok {
+					w.risk(p, domain.RiskNondeterminism, n.Pos(), detail)
+				}
+			}
 		case *ast.AssignStmt:
 			if n.Tok != token.DEFINE && !isInit {
 				for _, lhs := range n.Lhs {
@@ -342,6 +347,11 @@ func (w *walker) funcInfo(c *checked, fn *ast.FuncDecl) domain.FuncInfo {
 				w.noteAssign(c.info, n.Key, displayName(f))
 				w.noteAssign(c.info, n.Value, displayName(f))
 			}
+			if tv, ok := c.info.Types[n.X]; ok && tv.Type != nil {
+				if _, isMap := tv.Type.Underlying().(*types.Map); isMap {
+					w.risk(p, domain.RiskNondeterminism, n.Pos(), "ranges over a map, whose iteration order is random in "+displayName(f))
+				}
+			}
 		}
 		return true
 	})
@@ -350,6 +360,29 @@ func (w *walker) funcInfo(c *checked, fn *ast.FuncDecl) domain.FuncInfo {
 	}
 	sort.Strings(f.Callees)
 	return f
+}
+
+// nondetGoCall reports whether fn, a resolved standard-library call, reads the clock or a random
+// source, so its answer changes between runs. math/rand use is flagged whole: even a fixed-seed
+// Source is almost always a sign the value should not be hard-coded, matching what the report
+// advises for the other languages.
+func nondetGoCall(fn *types.Func) (string, bool) {
+	pkg := fn.Pkg()
+	if pkg == nil {
+		return "", false
+	}
+	switch pkg.Path() {
+	case "time":
+		switch fn.Name() {
+		case "Now", "Since", "Until":
+			return "calls time." + fn.Name(), true
+		}
+	case "math/rand", "math/rand/v2":
+		return "calls math/rand " + fn.Name(), true
+	case "crypto/rand":
+		return "calls crypto/rand " + fn.Name(), true
+	}
+	return "", false
 }
 
 // resolveCall finds the function a call statically invokes. dynamic is true when the call goes

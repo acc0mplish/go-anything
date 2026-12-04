@@ -42,6 +42,13 @@ var (
 	reJavaRuntimeEx  = regexp.MustCompile(`\bRuntime[ \t]*\.[ \t]*getRuntime[ \t]*\([ \t]*\)[ \t]*\.[ \t]*exec[ \t]*\(`)
 	reJavaProcBuild  = regexp.MustCompile(`\bnew[ \t\n]+ProcessBuilder[ \t]*\(`)
 
+	// Clock and random reads. `new Random()` and `new Date()` read the clock only with no seed or
+	// epoch argument, so the empty argument list is part of the match; a SecureRandom constructor
+	// never takes the seed.
+	reJavaNondet     = regexp.MustCompile(`\b(?:System[ \t]*\.[ \t]*(?:currentTimeMillis|nanoTime)|Math[ \t]*\.[ \t]*random|UUID[ \t]*\.[ \t]*randomUUID|ThreadLocalRandom[ \t]*\.[ \t]*` + javaIdent + `|(?:Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|OffsetTime|YearMonth|Year|Clock)[ \t]*\.[ \t]*now|Calendar[ \t]*\.[ \t]*getInstance|Collections[ \t]*\.[ \t]*shuffle)[ \t]*\(`)
+	reJavaNewClock   = regexp.MustCompile(`\bnew[ \t\n]+(?:java\.util\.)?(?:Random|Date)[ \t]*\([ \t]*\)`)
+	reJavaNewSecureR = regexp.MustCompile(`\bnew[ \t\n]+(?:java\.security\.)?SecureRandom[ \t]*\(`)
+
 	reJavaPublic  = regexp.MustCompile(`\bpublic\b`)
 	reJavaSyncMod = regexp.MustCompile(`\bsynchronized\b`)
 	reJavaSkipPre = regexp.MustCompile(`\b(?:new|record)\b`)
@@ -277,6 +284,15 @@ func scanJava(src []byte) javaFacts {
 	}
 	for _, m := range reJavaProcBuild.FindAllStringIndex(text, -1) {
 		risk(domain.RiskSideEffects, m[0], "new ProcessBuilder")
+	}
+	for _, m := range reJavaNondet.FindAllStringIndex(text, -1) {
+		risk(domain.RiskNondeterminism, m[0], strings.Join(strings.Fields(text[m[0]:m[1]]), " "))
+	}
+	for _, m := range reJavaNewClock.FindAllStringIndex(text, -1) {
+		risk(domain.RiskNondeterminism, m[0], strings.Join(strings.Fields(text[m[0]:m[1]]), " "))
+	}
+	for _, m := range reJavaNewSecureR.FindAllStringIndex(text, -1) {
+		risk(domain.RiskNondeterminism, m[0], "new SecureRandom")
 	}
 	sort.SliceStable(facts.methods, func(i, j int) bool { return facts.methods[i].line < facts.methods[j].line })
 	return facts
@@ -557,7 +573,7 @@ func javaLimits(failed int) []string {
 		"Methods are definitions directly inside a top-level type: a name, a parameter list, an optional throws clause and a body in braces. Methods of nested, local and anonymous types and bodyless declarations are not listed; same-named methods and overloads share one entry.",
 		"Imports resolve by package name: import a.b.C; and import a.b.*; name the package a.b, a static import the package of the class. Packages the repo does not declare count as outside it.",
 		"Callees are calls to methods of the same package and to Class.method where Class is imported from a repo package; calls through objects, this and super are not followed, so Callers is a lower bound.",
-		"Risks come from a fixed list: new Thread, extends Thread, Thread.x(...), ExecutorService, CompletableFuture and synchronized (concurrency); Files.x(...), InputStream, OutputStream and RandomAccessFile (fs_write); Runtime.getRuntime().exec and new ProcessBuilder (side_effects).",
+		"Risks come from a fixed list: new Thread, extends Thread, Thread.x(...), ExecutorService, CompletableFuture and synchronized (concurrency); Files.x(...), InputStream, OutputStream and RandomAccessFile (fs_write); Runtime.getRuntime().exec and new ProcessBuilder (side_effects); the clock and random reads System.currentTimeMillis/nanoTime, Math.random, UUID.randomUUID, ThreadLocalRandom, the java.time now() constructors, Calendar.getInstance, Collections.shuffle, an argument-less new Random()/new Date() and new SecureRandom (nondeterminism).",
 		"A package counts the test files under src/test/java that declare it.",
 	}
 	if failed > 0 {

@@ -33,6 +33,9 @@ var (
 	reCFork     = regexp.MustCompile(`\b(fork|vfork)[ \t]*\(`)
 	reCProcess  = regexp.MustCompile(`\b(execlp|execle|execvpe|execvp|execve|execl|execv|exec|popen|system)[ \t]*\(`)
 	reCFileOp   = regexp.MustCompile(`\b(fopen64|fopen|fdopen|remove|rename)[ \t]*\(`)
+	// Clock and random reads: the seeders (srand and family) stay out; the read sites flag the
+	// use they seed.
+	reCNondet = regexp.MustCompile(`\b(time|clock|clock_gettime|gettimeofday|timespec_get|ftime|rand|rand_r|random|random_r|arc4random|arc4random_uniform|arc4random_buf|drand48|lrand48|mrand48|jrand48|nrand48)[ \t]*\(`)
 )
 
 // cKeywords are never function names: control flow, operators and declarations.
@@ -203,6 +206,9 @@ func scanC(src []byte) cFacts {
 	}
 	for _, m := range reCFileOp.FindAllStringSubmatchIndex(text, -1) {
 		risk(domain.RiskFSWrite, m[0], "calls "+text[m[2]:m[3]])
+	}
+	for _, m := range reCNondet.FindAllStringSubmatchIndex(text, -1) {
+		risk(domain.RiskNondeterminism, m[0], "calls "+text[m[2]:m[3]])
 	}
 	sort.SliceStable(facts.funcs, func(i, j int) bool { return facts.funcs[i].line < facts.funcs[j].line })
 	return facts
@@ -554,7 +560,7 @@ func cLimits(failed int) []string {
 		"Functions are definitions at file scope: a name, a parameter list and a body in braces. K&R definitions, functions whose opening brace comes from a macro and code under unresolved conditionals are missed or misplaced.",
 		"Imports are #include \"...\" lines that resolve to a scanned file, relative to the includer or to the root; angle includes are system headers and never imports, and includes that resolve nowhere (generated headers) are dropped.",
 		"Callees are calls to names defined in the same module or in a module the file includes; calls through function pointers and macros are not followed, so Callers is a lower bound.",
-		"Risks come from a fixed list of calls: pthread_* and fork/vfork (concurrency), popen, system and the exec family (side_effects), fopen, fopen64, fdopen, remove and rename (fs_write).",
+		"Risks come from a fixed list of calls: pthread_* and fork/vfork (concurrency), popen, system and the exec family (side_effects), fopen, fopen64, fdopen, remove and rename (fs_write), clock and random reads such as time, clock_gettime, gettimeofday, rand, random, arc4random and the rand48 family (nondeterminism; the seeders srand and family stay out).",
 		"A module counts the test files whose path contains test or whose name ends _test.c, attributed by the file name with test_ or _test stripped.",
 	}
 	if failed > 0 {

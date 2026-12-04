@@ -25,7 +25,14 @@ FS_CALLS = {"os.remove", "os.unlink", "os.rename", "os.replace", "os.makedirs", 
             "os.rmdir", "os.removedirs", "os.truncate", "os.symlink", "os.link", "os.chmod",
             "shutil.rmtree", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
             "shutil.move"}
-NONDET_CALLS = {"time.time", "time.time_ns", "os.urandom", "os.getrandom", "uuid.uuid1", "uuid.uuid4"}
+NONDET_CALLS = {"time.time", "time.time_ns", "time.monotonic", "time.monotonic_ns",
+                "time.perf_counter", "time.perf_counter_ns", "os.urandom", "os.getrandom",
+                "uuid.uuid1", "uuid.uuid4"}
+# With too few arguments these read the current time: the value is the greatest argument count
+# that still leaves the clock reading in. time.strftime(fmt) reads now, time.strftime(fmt, t)
+# does not.
+CLOCK_CALLS = {"time.localtime": 0, "time.gmtime": 0, "time.ctime": 0, "time.asctime": 0,
+               "time.strftime": 1}
 TRY_TYPES = tuple(t for t in (getattr(ast, "Try", None), getattr(ast, "TryStar", None)) if t)
 
 
@@ -164,6 +171,8 @@ def analyze(path, rel):
         elif c in NONDET_CALLS:
             risk("nondeterminism", node, "calls " + c)
         elif c.startswith("datetime.") and c.rsplit(".", 1)[-1] in ("now", "utcnow", "today"):
+            risk("nondeterminism", node, "calls " + c)
+        elif c in CLOCK_CALLS and len(node.args) + len(node.keywords) <= CLOCK_CALLS[c]:
             risk("nondeterminism", node, "calls " + c)
         elif c in ("open", "io.open", "builtins.open") or d.endswith(".open"):
             # open(path, mode) for the builtin, path.open(mode) for pathlib.

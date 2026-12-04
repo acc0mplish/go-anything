@@ -18,6 +18,7 @@ const MaxExtraInputs = 1000
 // skipped (use the JSON form for an empty value or one with spaces at the ends). A value may not hold a NUL
 // byte, which no command line can carry. An empty list is an error: the operator asked for a check.
 func ParseExtraInputs(data []byte) ([]string, error) {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")) // a UTF-8 BOM from a Windows editor is not part of the first value
 	var values []string
 	if t := bytes.TrimSpace(data); len(t) > 0 && t[0] == '[' {
 		if err := json.Unmarshal(t, &values); err != nil {

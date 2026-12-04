@@ -339,3 +339,97 @@ func TestValidImportPathRejectsFlagsAndTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestGoScanFlagsClockAndRandomReads(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod": "module example.com/n\n\ngo 1.22\n",
+		"n.go": `package n
+
+import (
+	crand "crypto/rand"
+	mrand "math/rand"
+	randv2 "math/rand/v2"
+	"time"
+)
+
+func clock() time.Duration {
+	start := time.Now()
+	time.Sleep(time.Millisecond)
+	return time.Since(start) + time.Until(start)
+}
+
+func pick() int {
+	r := mrand.New(mrand.NewSource(1))
+	return r.Intn(10) + randv2.IntN(10)
+}
+
+func key() {
+	_, _ = crand.Prime(crand.Reader, 64)
+}
+`,
+	})
+	a, err := (Source{Lang: LangGo}).Analyze(root)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	p := pkgByPath(t, a, "example.com/n")
+	var details []string
+	for _, s := range p.RiskSites {
+		if s.Kind == domain.RiskNondeterminism {
+			details = append(details, s.Detail)
+		}
+	}
+	joined := strings.Join(details, "|")
+	for _, want := range []string{"time.Now", "time.Since", "time.Until", "math/rand", "crypto/rand"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing a nondeterminism risk naming %s in %v", want, details)
+		}
+	}
+	if strings.Contains(joined, "Sleep") {
+		t.Errorf("time.Sleep blocks; it does not read a value that changes the answer: %v", details)
+	}
+}
+
+func TestGoScanFlagsMapRangeOnlyOverMaps(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.22\n",
+		"m.go": `package m
+
+func keys(m map[string]int) int {
+	n := 0
+	for k := range m {
+		n += len(k)
+	}
+	return n
+}
+
+func ordered() int {
+	bitmap := []int{1, 2, 3}
+	n := 0
+	for _, v := range bitmap {
+		n += v
+	}
+	return n
+}
+`,
+	})
+	a, err := (Source{Lang: LangGo}).Analyze(root)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	p := pkgByPath(t, a, "example.com/m")
+	sites := 0
+	for _, s := range p.RiskSites {
+		if s.Kind == domain.RiskNondeterminism && strings.Contains(s.Detail, "iteration order") {
+			sites++
+			if strings.Contains(s.Detail, "ordered") {
+				t.Errorf("ranging over a slice is ordered, even when the slice is named bitmap: %+v", s)
+			}
+		}
+	}
+	if sites != 1 {
+		t.Fatalf("the map range in keys is the one iteration-order risk, got %+v", p.RiskSites)
+	}
+}
